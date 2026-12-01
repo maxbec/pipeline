@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.8.2-beta.1](https://github.com/maxbec/pipeline/compare/v5.8.1...v5.8.2-beta.1) (2026-12-01)
+
+
+### 🐛 Bug Fixes
+
+* **train:** classify Dependabot bumps from the body's Updates lines ([#208](https://github.com/maxbec/pipeline/issues/208)) ([b79e575](https://github.com/maxbec/pipeline/commit/b79e57505c308b7f43f4a5a828519f538e6c5ee3))
+
 ## [5.8.1](https://github.com/maxbec/pipeline/compare/v5.8.0...v5.8.1) (2026-11-19)
 
 
