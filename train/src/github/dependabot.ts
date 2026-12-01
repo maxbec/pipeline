@@ -24,6 +24,12 @@ const PR_EVENT_KINDS = new Set([
 /** How Dependabot classifies each bump, in the commit body it writes (one line per dependency). */
 const UPDATE_TYPE = /^\s*update-type:\s*version-update:semver-(major|minor|patch)\s*$/gim
 
+/**
+ * One line per dependency in the commit body, also where Dependabot writes no
+ * `update-type` (an ancestor or multi-dependency update): ``Updates `foo` from 1.2.3 to 2.0.0``.
+ */
+const UPDATES_LINE = /^\s*Updates\s+`[^`]+`\s+from\s+(\S+)\s+to\s+(\S+?)\s*$/gim
+
 /** `bump foo from 1.2.3 to 2.0.0`, grouped titles have no versions and fall through. */
 const BUMP_TITLE = /\bbump\s+(\S.*?)\s+from\s+(\S+)\s+to\s+(\S+)/i
 
@@ -44,6 +50,8 @@ export type BumpKind = "major" | "minor_or_patch" | "unknown"
  * Major, or not, from what Dependabot itself wrote. The commit body is the
  * authority: every bump of a grouped update is listed there with its
  * `update-type`, and a security update carries it too. The title's
+ * next are the body's ``Updates `x` from A to B`` lines, which an ancestor
+ * or multi-dependency update carries without `update-type`. The title's
  * `from A to B` is the fallback for a PR whose commits say nothing, with
  * the major read off the leading integer of each version (`v2.0.0` is 2).
  * A PR that says neither is `unknown`, and `unknown` is not merged: the
@@ -56,10 +64,20 @@ export function bumpKindOf(pr: Pick<PrState, "title" | "commits">): BumpKind {
   )
   if (types.includes("major")) return "major"
   if (types.length > 0) return "minor_or_patch"
+  const updates = pr.commits.flatMap((c) => [...c.body.matchAll(UPDATES_LINE)])
+  if (updates.length > 0) {
+    const kinds = updates.map((m) => kindOf(String(m[1]), String(m[2])))
+    if (kinds.includes("major")) return "major"
+    return kinds.includes("unknown") ? "unknown" : "minor_or_patch"
+  }
   const title = BUMP_TITLE.exec(pr.title)
   if (!title) return "unknown"
-  const from = majorOf(title[2] ?? "")
-  const to = majorOf(title[3] ?? "")
+  return kindOf(title[2] ?? "", title[3] ?? "")
+}
+
+function kindOf(fromVersion: string, toVersion: string): BumpKind {
+  const from = majorOf(fromVersion)
+  const to = majorOf(toVersion)
   if (from === null || to === null) return "unknown"
   return from === to ? "minor_or_patch" : "major"
 }
