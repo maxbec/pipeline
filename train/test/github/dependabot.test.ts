@@ -476,3 +476,49 @@ test("bumpKindOf: the commit body decides, the title is the fallback, silence is
     "the body wins over a title that looks harmless",
   )
 })
+
+test("bumpKindOf: without update-type lines, the body's `Updates x from A to B` lines decide", () => {
+  const commit = (body: string) => ({
+    oid: "0".repeat(40),
+    headline: "x",
+    signed: true,
+    signatureState: "VALID",
+    body,
+  })
+  // An ancestor update as Dependabot writes it: no update-type, no versions in the title.
+  const ancestor = (globTo: string) =>
+    [
+      "Bumps [glob](https://github.com/isaacs/node-glob) to 14.0.7 and updates ancestor dependency.",
+      "",
+      `Updates \`glob\` from 13.0.6 to ${globTo}`,
+      "- [Release notes](https://github.com/isaacs/node-glob/releases)",
+      "",
+      "Updates `@opennextjs/cloudflare` from 1.20.17 to 1.20.19",
+      "",
+      "---",
+      "updated-dependencies:",
+      "- dependency-name: glob",
+      "  dependency-version: 14.0.7",
+      "  dependency-type: indirect",
+    ].join("\n")
+  const title = "chore(deps): bump glob and @opennextjs/cloudflare"
+  assert.equal(bumpKindOf({ title, commits: [commit(ancestor("14.0.7"))] }), "major", "one major line is enough")
+  assert.equal(
+    bumpKindOf({ title, commits: [commit(ancestor("13.1.0"))] }),
+    "minor_or_patch",
+    "every line stays on its major",
+  )
+  assert.equal(
+    bumpKindOf({ title, commits: [commit("Updates `foo` from main to next")] }),
+    "unknown",
+    "a version without a leading integer cannot be classified",
+  )
+  assert.equal(
+    bumpKindOf({
+      title,
+      commits: [commit("Updates `a` from 1.0.0 to 1.0.1\n  update-type: version-update:semver-major")],
+    }),
+    "major",
+    "an update-type line still wins",
+  )
+})

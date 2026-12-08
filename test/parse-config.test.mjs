@@ -116,6 +116,8 @@ build:
   assert.equal(r.outputs["node-version"], "26.8.1")
   assert.equal(r.outputs.trufflehog, "false")
   assert.equal(r.outputs["dependency-review"], "true")
+  assert.equal(r.outputs["vulnerability-scan"], "true")
+  assert.equal(r.outputs["image-scan"], "true")
   assert.equal(command(r.outputs, "lint-command"), "pnpm lint")
   assert.equal(command(r.outputs, "test-command"), "bash scripts/ci-test.sh")
   assert.equal(r.outputs.build, "false")
@@ -361,7 +363,7 @@ test("test.pr_command adds two outputs and changes no other", () => {
   // these, byte for byte, plus an empty command and fast-mode=false.
   const before = [
     "stack", "node-version", "python-version", "package-manager", "runner", "cache", "dependency-cache", "build-cache",
-    "pnpm-version", "security", "trufflehog", "dependency-review", "fail-on-secrets", "fail-on-vulnerabilities", "lint",
+    "pnpm-version", "security", "trufflehog", "dependency-review", "vulnerability-scan", "image-scan", "fail-on-secrets", "fail-on-vulnerabilities", "lint",
     "lint-command-b64", "test", "test-command-b64", "test-artifact-path", "build", "build-command-b64", "artifact-path",
     "deploy-provider", "deploy-targets", "primary-target", "vercel-scope", "vercel-preview-alias",
     "vercel-build-command-b64", "cloudflare-config", "cloudflare-build-command-b64", "docker-cache-backend", "render-hook",
@@ -392,4 +394,22 @@ deploy:
   assert.notEqual(withIt.outputs["test-pr-command-b64"], without.outputs["test-pr-command-b64"])
   for (const key of before) assert.equal(withIt.outputs[key], without.outputs[key], key)
   assert.equal(without.stdout, withIt.stdout, "the step's log line is the same")
+})
+
+test("security.vulnerability_scan can be switched off", () => {
+  const r = parse(`version: '3'
+security:
+  vulnerability_scan: false
+`)
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.outputs["vulnerability-scan"], "false")
+})
+
+test("security.image_scan can be switched off", () => {
+  const r = parse(`version: '3'
+security:
+  image_scan: false
+`)
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.outputs["image-scan"], "false")
 })

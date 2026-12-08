@@ -208,10 +208,15 @@ test("a reused Check runs nothing but its notice and the tree marker, on a hoste
   // nothing else runs.
   assert.equal(check.env.SCAN, "${{ needs.guard.outputs.scan }}")
   assert.equal(doc.jobs.guard.outputs.scan, "${{ steps.tree.outputs.reuse == 'true' && steps.tree.outputs.scan || 'false' }}")
+  // And the vulnerability scan: on the nightly schedule and a dispatch it
+  // runs on a reused tree too, because advisories change without the code.
+  assert.match(check.env.VULN, /github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'/)
   const scanning = {
-    Checkout: "env.REUSE != 'true' || env.SCAN == 'true'",
+    Checkout: "env.REUSE != 'true' || env.SCAN == 'true' || env.VULN == 'true'",
     "Secret scan":
       "(env.REUSE != 'true' || env.SCAN == 'true') && needs.guard.outputs.security == 'true' && needs.guard.outputs.trufflehog == 'true'",
+    "Vulnerability scan":
+      "(env.REUSE != 'true' || env.VULN == 'true') && needs.guard.outputs.security == 'true' && needs.guard.outputs.vulnerability-scan == 'true'",
   }
   for (const [name, cond] of Object.entries(scanning)) {
     const hits = rest.filter((s) => s.name === name)

@@ -24,8 +24,10 @@ security:
   enable: true
   trufflehog: true # verified secrets in the commit range; the pinned binary, no Docker needed
   dependency_review: true # when the repository's dependency graph is on (public, or private with GHAS); otherwise a notice
+  vulnerability_scan: true # OSV-Scanner over every lockfile, no GHAS needed; also on the nightly schedule and a dispatch, even when the tree is reused. Accepted findings: osv-scanner.toml at the root ([[IgnoredVulns]] id, reason, effectiveUntil)
+  image_scan: true # docker-ghcr deploys: Trivy scans the pushed image for fixable HIGH/CRITICAL findings and reports in the job summary (never fails the deploy, the image is already live). Accepted findings: .trivyignore at the root. The SBOM is attached to every image regardless (BuildKit attestation)
   fail_on_secrets: true
-  fail_on_vulnerabilities: false # true fails on moderate+, false warns
+  fail_on_vulnerabilities: false # true: the dependency review and the vulnerability scan fail on moderate+ (the scan also on a finding without a score); false warns
 
 lint:
   enable: true

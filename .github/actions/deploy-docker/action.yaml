@@ -60,6 +60,11 @@ inputs:
     required: false
     default: linux/amd64
 
+  sbom:
+    description: Attach an SPDX SBOM to the pushed image as a BuildKit attestation
+    required: false
+    default: 'true'
+
   push:
     description: Push image to registry
     required: false
@@ -183,6 +188,10 @@ runs:
         tags: ${{ steps.meta.outputs.tags }}
         labels: ${{ steps.meta.outputs.labels }}
         build-args: ${{ inputs.build-args }}
+        # The SBOM is pushed with the image as an attestation and lives as long
+        # as the image does: `docker buildx imagetools inspect <ref> --format
+        # '{{ json .SBOM }}'` reads it back.
+        sbom: ${{ inputs.sbom }}
         # `local` keeps the export on disk instead of shipping every layer to
         # GitHub; `scope` has no meaning there, so per-image separation comes
         # from a subdirectory instead. `none` leaves both empty, which disables
