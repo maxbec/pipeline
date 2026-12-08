@@ -99,6 +99,7 @@ jobs:
       security: ${{ steps.config.outputs.security }}
       trufflehog: ${{ steps.config.outputs.trufflehog }}
       dependency-review: ${{ steps.config.outputs.dependency-review }}
+      vulnerability-scan: ${{ steps.config.outputs.vulnerability-scan }}
       fail-on-secrets: ${{ steps.config.outputs.fail-on-secrets }}
       fail-on-vulnerabilities: ${{ steps.config.outputs.fail-on-vulnerabilities }}
       lint: ${{ steps.config.outputs.lint }}
@@ -315,6 +316,7 @@ jobs:
           bool security '.security.enable' true
           bool trufflehog '.security.trufflehog' true
           bool dependency-review '.security.dependency_review' true
+          bool vulnerability-scan '.security.vulnerability_scan' true
           bool fail-on-secrets '.security.fail_on_secrets' true
           bool fail-on-vulnerabilities '.security.fail_on_vulnerabilities' false
           bool lint '.lint.enable' true
@@ -790,6 +792,9 @@ jobs:
       # The one thing a reused Check may still owe: the secret scan of a pull
       # request's commits (Guard, "Was this tree checked green before?").
       SCAN: ${{ needs.guard.outputs.scan }}
+      # The vulnerability scan also runs when the tree is reused, on the nightly
+      # schedule and on a dispatch: advisories change without the code changing.
+      VULN: ${{ needs.guard.outputs.security == 'true' && needs.guard.outputs.vulnerability-scan == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     steps:
       # Fast mode only. The first step, and it fails: every step below is
       # skipped, so nothing is checked and no marker is written. Re-running
@@ -840,7 +845,7 @@ jobs:
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Checkout
-        if: env.REUSE != 'true' || env.SCAN == 'true'
+        if: env.REUSE != 'true' || env.SCAN == 'true' || env.VULN == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # trufflehog scans the commit range
@@ -920,6 +925,84 @@ jobs:
         shell: bash
         run: |
           echo "::notice::Dependency review skipped: this repository has no dependency graph (enable it under Settings > Security, or GHAS for private repositories)."
+
+      # Known vulnerabilities in every lockfile of the repository, against the
+      # public OSV database (osv.dev). Unlike the dependency review it needs no
+      # GHAS licence, so it covers private repositories, and it reads the whole
+      # tree, not only what a pull request changes. The binary is pinned by
+      # version and checksum, never fetched through a tag or an install script.
+      # Accepted findings live in `osv-scanner.toml` at the repository root
+      # ([[IgnoredVulns]] with id, reason, effectiveUntil). Fails only with
+      # fail_on_vulnerabilities: on moderate and above, and on a finding
+      # without a score (a malicious package has none); otherwise it warns.
+      - name: Vulnerability scan
+        id: vulns
+        if: (env.REUSE != 'true' || env.VULN == 'true') && needs.guard.outputs.security == 'true' && needs.guard.outputs.vulnerability-scan == 'true'
+        shell: bash
+        env:
+          OSV_SCANNER_VERSION: v2.7.1
+          OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+          FAIL_ON_VULNERABILITIES: ${{ needs.guard.outputs.fail-on-vulnerabilities }}
+        run: |
+          set -euo pipefail
+          SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fail_or_warn() {
+            if [[ "$FAIL_ON_VULNERABILITIES" == "true" ]]; then echo "::error::$1"; exit 1; fi
+            echo "::warning::$1"; exit 0
+          }
+          BIN="${OSV_SCANNER_BIN:-}"
+          if [[ -z "$BIN" ]]; then
+            if [[ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]]; then
+              fail_or_warn "Vulnerability scan: no pinned osv-scanner for $(uname -s)-$(uname -m)."
+            fi
+            BIN="${RUNNER_TEMP}/osv-scanner"
+            curl -sSfL -o "$BIN" \
+              "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+            echo "${OSV_SCANNER_SHA256}  ${BIN}" | sha256sum -c --quiet -
+            chmod +x "$BIN"
+          fi
+          ARGS=(scan source -r --allow-no-lockfiles --format json)
+          if [[ -f osv-scanner.toml ]]; then ARGS+=(--config osv-scanner.toml); fi
+          OUT="${RUNNER_TEMP}/osv.json"
+          set +e
+          "$BIN" "${ARGS[@]}" . > "$OUT" 2> "${RUNNER_TEMP}/osv.err"
+          CODE=$?
+          set -e
+          if [[ "$CODE" -ne 0 && "$CODE" -ne 1 ]]; then
+            tail -5 "${RUNNER_TEMP}/osv.err" >&2 || true
+            fail_or_warn "Vulnerability scan: osv-scanner exited $CODE."
+          fi
+          # One line per finding: path, package, version, highest CVSS score
+          # (empty when the advisory has none), advisory ids.
+          jq -r '.results[]? | (.source.path | sub("^\\./"; "")) as $path
+            | .packages[]? | .package as $p | .groups[]?
+            | [$path, $p.name, $p.version, (.max_severity // ""), (.ids | join(" "))] | @tsv' "$OUT" \
+            | sed "s|${PWD}/||" > "${RUNNER_TEMP}/osv.tsv"
+          TOTAL=$(wc -l < "${RUNNER_TEMP}/osv.tsv" | tr -d ' ')
+          if [[ "$TOTAL" -eq 0 ]]; then
+            echo "✅ No known vulnerabilities in the lockfiles"
+            echo "### Vulnerability scan: none found" >> "$SUMMARY"
+            exit 0
+          fi
+          # Moderate and above (CVSS 4.0+) or no score at all.
+          SERIOUS=$(awk -F'\t' '$4 == "" || $4 + 0 >= 4.0' "${RUNNER_TEMP}/osv.tsv" | wc -l | tr -d ' ')
+          {
+            echo "### Vulnerability scan: $TOTAL finding(s), $SERIOUS moderate or above"
+            echo
+            echo "| Lockfile | Package | Version | CVSS | Advisories |"
+            echo "|---|---|---|---|---|"
+            awk -F'\t' '{ printf "| %s | %s | %s | %s | %s |\n", $1, $2, $3, ($4 == "" ? "none" : $4), $5 }' "${RUNNER_TEMP}/osv.tsv"
+            echo
+            echo "Accept a finding in \`osv-scanner.toml\` with a reason and an expiry ([[IgnoredVulns]])."
+          } >> "$SUMMARY"
+          head -20 "${RUNNER_TEMP}/osv.tsv" | while IFS=$'\t' read -r path name version score ids; do
+            echo "::warning file=${path}::${name}@${version}: ${ids} (CVSS ${score:-none})"
+          done
+          if [[ "$SERIOUS" -eq 0 ]]; then
+            echo "$TOTAL low finding(s); none counts against the Check."
+            exit 0
+          fi
+          fail_or_warn "Vulnerability scan: $SERIOUS finding(s) moderate or above. See the job summary."
 
       # Node before pnpm: pnpm/action-setup v6 bootstraps pnpm with `npm ci`, taking npm from
       # PATH, and a self-hosted runner's system Node may have none (the homelab images had Node 18

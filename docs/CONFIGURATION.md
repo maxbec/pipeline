@@ -24,8 +24,9 @@ security:
   enable: true
   trufflehog: true # verified secrets in the commit range; the pinned binary, no Docker needed
   dependency_review: true # when the repository's dependency graph is on (public, or private with GHAS); otherwise a notice
+  vulnerability_scan: true # OSV-Scanner over every lockfile, no GHAS needed; also on the nightly schedule and a dispatch, even when the tree is reused. Accepted findings: osv-scanner.toml at the root ([[IgnoredVulns]] id, reason, effectiveUntil)
   fail_on_secrets: true
-  fail_on_vulnerabilities: false # true fails on moderate+, false warns
+  fail_on_vulnerabilities: false # true: the dependency review and the vulnerability scan fail on moderate+ (the scan also on a finding without a score); false warns
 
 lint:
   enable: true
