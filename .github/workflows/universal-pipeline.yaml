@@ -100,6 +100,7 @@ jobs:
       trufflehog: ${{ steps.config.outputs.trufflehog }}
       dependency-review: ${{ steps.config.outputs.dependency-review }}
       vulnerability-scan: ${{ steps.config.outputs.vulnerability-scan }}
+      image-scan: ${{ steps.config.outputs.image-scan }}
       fail-on-secrets: ${{ steps.config.outputs.fail-on-secrets }}
       fail-on-vulnerabilities: ${{ steps.config.outputs.fail-on-vulnerabilities }}
       lint: ${{ steps.config.outputs.lint }}
@@ -317,6 +318,7 @@ jobs:
           bool trufflehog '.security.trufflehog' true
           bool dependency-review '.security.dependency_review' true
           bool vulnerability-scan '.security.vulnerability_scan' true
+          bool image-scan '.security.image_scan' true
           bool fail-on-secrets '.security.fail_on_secrets' true
           bool fail-on-vulnerabilities '.security.fail_on_vulnerabilities' false
           bool lint '.lint.enable' true
@@ -1538,6 +1540,7 @@ jobs:
             echo "build-args<<PIPELINE_EOF"; printf '%s\n' "$BUILD_ARGS"; echo "PIPELINE_EOF"
           } >> "$GITHUB_OUTPUT"
       - name: Build and push the image
+        id: docker
         if: env.PROVIDER == 'docker-ghcr'
         uses: ./.pipeline/.github/actions/deploy-docker
         with:
@@ -1553,6 +1556,65 @@ jobs:
           platforms: ${{ matrix.target.platforms || 'linux/amd64' }}
           cache-backend: ${{ needs.guard.outputs.docker-cache-backend }}
           cache-scope: ${{ matrix.target.name }}
+      # The image is already pushed (and the host may already pull it), so this
+      # reports and never fails the deploy. The SBOM travels with the image as a
+      # BuildKit attestation (deploy-docker, `sbom: true`). Trivy is a binary
+      # pinned by checksum, not trivy-action: its tags were hijacked in 2026.
+      - name: Scan the image
+        id: imagescan
+        if: |
+          env.PROVIDER == 'docker-ghcr' && steps.docker.outcome == 'success' &&
+          needs.guard.outputs.security == 'true' && needs.guard.outputs.image-scan == 'true'
+        shell: bash
+        env:
+          TRIVY_VERSION: 0.77.0
+          TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+          IMAGE_REF: ghcr.io/${{ steps.meta.outputs.image-name }}@${{ steps.docker.outputs.image-digest }}
+        run: |
+          set -euo pipefail
+          SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          warn() { echo "::warning::Image scan: $1"; echo "### Image scan: $1" >> "$SUMMARY"; exit 0; }
+          BIN="${TRIVY_BIN:-}"
+          if [[ -z "$BIN" ]]; then
+            [[ "$(uname -s)-$(uname -m)" == "Linux-x86_64" ]] || warn "no pinned trivy for $(uname -s)-$(uname -m)."
+            TGZ="${RUNNER_TEMP}/trivy.tar.gz"
+            curl -sSfL -o "$TGZ" \
+              "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+            echo "${TRIVY_SHA256}  ${TGZ}" | sha256sum -c --quiet -
+            tar -xzf "$TGZ" -C "$RUNNER_TEMP" trivy
+            BIN="${RUNNER_TEMP}/trivy"
+          fi
+          OUT="${RUNNER_TEMP}/trivy.json"
+          # .trivyignore in the repository root is read automatically.
+          if ! "$BIN" image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+              --format json --output "$OUT" "$IMAGE_REF" 2> "${RUNNER_TEMP}/trivy.err"; then
+            tail -5 "${RUNNER_TEMP}/trivy.err" >&2 || true
+            warn "trivy could not scan ${IMAGE_REF}."
+          fi
+          jq -r '.Results[]? | .Target as $t | .Vulnerabilities[]?
+            | [.Severity, .VulnerabilityID, .PkgName, .InstalledVersion, (.FixedVersion // ""), $t] | @tsv' "$OUT" \
+            | sort -u > "${RUNNER_TEMP}/trivy.tsv"
+          TOTAL=$(wc -l < "${RUNNER_TEMP}/trivy.tsv" | tr -d ' ')
+          CRITICAL=$(awk -F'\t' '$1 == "CRITICAL"' "${RUNNER_TEMP}/trivy.tsv" | wc -l | tr -d ' ')
+          echo "image-findings=$TOTAL" >> "$GITHUB_OUTPUT"
+          if [[ "$TOTAL" -eq 0 ]]; then
+            echo "✅ No fixable high or critical vulnerabilities in ${IMAGE_REF}"
+            echo "### Image scan: no fixable high or critical vulnerabilities" >> "$SUMMARY"
+            exit 0
+          fi
+          {
+            echo "### Image scan: $TOTAL fixable high/critical finding(s), $CRITICAL critical"
+            echo
+            echo "\`${IMAGE_REF}\`"
+            echo
+            echo "| Severity | Advisory | Package | Installed | Fixed in | Target |"
+            echo "|---|---|---|---|---|---|"
+            head -50 "${RUNNER_TEMP}/trivy.tsv" | awk -F'\t' '{ printf "| %s | %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5, $6 }'
+            if [[ "$TOTAL" -gt 50 ]]; then echo; echo "First 50 of $TOTAL shown."; fi
+            echo
+            echo "Fix it in the next release (base image or dependency), or accept it in \`.trivyignore\` with a reason."
+          } >> "$SUMMARY"
+          echo "::warning::Image scan: $TOTAL fixable high/critical finding(s) in ${IMAGE_REF}, $CRITICAL critical. See the job summary."
       # Watchtower on the host polls the registry; nothing to trigger here.
       - name: Render deploy hook
         if: |
