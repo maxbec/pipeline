@@ -251,7 +251,7 @@ runs two steps over the whole repository — the event is only a poke:
 |---|---|
 | `workflow_run`: `Pipeline` completed | a green Check on a pull request, or a green push run on `dev` / `main`. A red pull request run starts the Fix, below, or Verify when it is a Release PR's; cancelled and release runs start nothing |
 | `workflow_dispatch` | after resolving review threads or removing a label without a push: `gh workflow run train.yaml` |
-| `schedule`, four times a day (`17 */6 * * *`) | what no event reports: every finished Pipeline run starts the train already. The renderer removes this block where the owner's central sweep (`train-sweep.yaml` in this repository) covers the repository |
+| `schedule`, once a day (`17 5 * * *`, after the nightly full Check) | what no event reports: every finished Pipeline run starts the train already. Starts the Train job only, not Verify. The renderer removes this block where the owner's central sweep (`train-sweep.yaml` in this repository) covers the repository |
 
 There is deliberately no `pull_request` trigger: it would run the pull
 request's own copy of the caller with the secrets. All three triggers above run
@@ -341,8 +341,10 @@ branch, which is a full Check, and Recheck Release PR turns the Release PR
 green when that run is.
 
 The job starts on a Release PR's Pipeline run that concluded `failure`, and
-on the caller's dispatch and schedule, which pick up what an event missed. It
-looks at every open Release PR (head `release/<base>` in this repository) and
+on the caller's dispatch, which picks up what an event missed. The schedule
+does not start it: in a repository with two depths the nightly full Check
+verifies the tip of the default branch anyway, and no other repository has
+anything to verify. It looks at every open Release PR (head `release/<base>` in this repository) and
 reads Guard's answer off the Release PR's own run: the Check job failed in its
 step "Not fully verified". Any other Release PR is left alone. Then, for the
 tip of the base branch:
