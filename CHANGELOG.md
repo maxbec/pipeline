@@ -1,5 +1,19 @@
 # Changelog
 
+## [5.9.1](https://github.com/maxbec/pipeline/compare/v5.9.0...v5.9.1) (2026-12-29)
+
+
+### ⚡ Performance
+
+* **train:** run the scheduled sweep once a day and without Verify ([#215](https://github.com/maxbec/pipeline/issues/215)) ([d2aaae7](https://github.com/maxbec/pipeline/commit/d2aaae766f171bfa71feb936a41dd03deec6e62c))
+
+## [5.9.1-beta.1](https://github.com/maxbec/pipeline/compare/v5.9.0...v5.9.1-beta.1) (2026-12-29)
+
+
+### ⚡ Performance
+
+* **train:** run the scheduled sweep once a day and without Verify ([#215](https://github.com/maxbec/pipeline/issues/215)) ([d2aaae7](https://github.com/maxbec/pipeline/commit/d2aaae766f171bfa71feb936a41dd03deec6e62c))
+
 ## [5.9.0](https://github.com/maxbec/pipeline/compare/v5.8.1...v5.9.0) (2026-12-08)
 
 

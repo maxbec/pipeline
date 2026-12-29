@@ -85,7 +85,7 @@ test("the Train caller's schedule sits between two markers and can be cut out", 
   // The safety net for what no event reports. Every 30 minutes was 48 billed
   // runs a day in each repository, for a net that a finished Pipeline run and
   // a manual dispatch already hold.
-  assert.deepEqual(doc.on.schedule, [{ cron: "17 */6 * * *" }])
+  assert.deepEqual(doc.on.schedule, [{ cron: "17 5 * * *" }])
   const lines = text.split("\n")
   const begin = lines.findIndex((l) => l.trim() === "# __TRAIN_SCHEDULE_BEGIN__")
   const end = lines.findIndex((l) => l.trim() === "# __TRAIN_SCHEDULE_END__")
@@ -176,8 +176,8 @@ test("this repository's own caller has the nightly exactly when its pipeline.yam
   else assert.equal(ci.on.schedule, undefined, "no fast Check here, so every run is the full one already")
 })
 
-test("this repository's own Train caller sweeps four times a day; the central sweep keeps its half hour", () => {
-  assert.deepEqual(yaml(join(ROOT, ".github/workflows/train-self.yaml")).on.schedule, [{ cron: "17 */6 * * *" }])
+test("this repository's own Train caller sweeps once a day; the central sweep keeps its half hour", () => {
+  assert.deepEqual(yaml(join(ROOT, ".github/workflows/train-self.yaml")).on.schedule, [{ cron: "17 5 * * *" }])
   // train-sweep.yaml runs in this public repository only, where minutes are free.
   assert.deepEqual(yaml(join(ROOT, ".github/workflows/train-sweep.yaml")).on.schedule, [{ cron: "*/30 * * * *" }])
 })

@@ -832,7 +832,7 @@ test("the Train callers listen for a finished Pipeline, a dispatch and a schedul
     // A pull_request* trigger would run the pull request's copy of the file with the secrets.
     for (const trigger of Object.keys(doc.on)) assert.doesNotMatch(trigger, /^pull_request/, file)
     assert.deepEqual(doc.on.workflow_run, { workflows: ["Pipeline"], types: ["completed"] }, file)
-    assert.deepEqual(doc.on.schedule, [{ cron: "17 */6 * * *" }], file)
+    assert.deepEqual(doc.on.schedule, [{ cron: "17 5 * * *" }], file)
     assert.deepEqual(Object.keys(doc.jobs), ["train"], file)
     const job = doc.jobs.train
     assert.equal(job.if, "vars.TRAIN != 'off'", `${file}: the kill switch sits on the job, so no runner starts`)
@@ -869,12 +869,17 @@ test("the central sweep runs only here, on a timer or by hand, GitHub-hosted", (
 
 const verifyJob = () => yaml(TRAIN).jobs.verify
 
-test("Verify starts on a Release PR's failed Pipeline run, a dispatch or the schedule, and has its own switch", () => {
+// Never on the schedule: a repository with a fast Check has the nightly full
+// Check (examples/caller.yaml), which verifies the tip anyway, and one without
+// has nothing to verify. As its own job it doubled the bill of every sweep:
+// navigaite, December 2026, 1,428 one-core minutes, 11 of 12 repositories
+// without a fast Check.
+test("Verify starts on a Release PR's failed Pipeline run or a dispatch, never on the schedule, and has its own switch", () => {
   const job = verifyJob()
   assert.equal(job.name, "Verify")
   assert.equal(
     String(job.if).replace(/\s+/g, " "),
-    "vars.TRAIN_VERIFY != 'off' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'pull_request' && startsWith(github.event.workflow_run.head_branch, 'release/')))",
+    "vars.TRAIN_VERIFY != 'off' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'pull_request' && startsWith(github.event.workflow_run.head_branch, 'release/')))",
     "the switch sits on the job, so no runner starts; a green or cancelled Release PR run starts none either",
   )
   // The two jobs a red pull request run can start never both start: Fix

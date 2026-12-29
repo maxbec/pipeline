@@ -210,11 +210,13 @@ jobs:
   verify:
     name: Verify
     # Exactly `failure` on a `release/*` head: the one run this job answers.
-    # A dispatch and the schedule are pokes that pick up what an event missed.
+    # A dispatch is the poke that picks up what an event missed. The schedule
+    # is none: a repository with a fast Check has the nightly full Check, which
+    # verifies the tip of the default branch by itself, and any other has
+    # nothing to verify. Here it only billed a second minute for every sweep.
     if: >-
       vars.TRAIN_VERIFY != 'off' &&
       (github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'schedule' ||
       (github.event_name == 'workflow_run' &&
       github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.event == 'pull_request' &&
